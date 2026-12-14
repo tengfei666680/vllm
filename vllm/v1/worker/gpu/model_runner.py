@@ -1020,6 +1020,13 @@ class GPUModelRunner(LoRAModelRunnerMixin):
 
         self.step_timing.forward_end()
 
+        if self.pcp_manager is not None and input_batch.pcp is not None:
+            # Sampling and the drafter consume global request rows, just as in
+            # sample_tokens for real partitioned prefills.
+            hidden_states, aux_hidden_states, input_batch = (
+                self.pcp_manager.restore_for_sampling(hidden_states, aux_hidden_states)
+            )
+
         # dummy run the eagle speculator's propose to ensure DP/EP sync.
         if self.speculator is not None:
             assert self.sampler is not None
@@ -2006,9 +2013,25 @@ class GPUModelRunner(LoRAModelRunnerMixin):
                 # All-zero input_ids route every token to the same experts.
                 input_batch.input_ids.random_(0, self.vocab_size)
             if self.pcp_manager is not None:
-                input_batch = self.pcp_manager.prepare_inputs_for_capture_or_profile(
-                    input_batch
-                )
+                if is_profile and batch_desc.cg_mode == CUDAGraphMode.NONE:
+                    # Profile the scheduled global prefill through the same PCP
+                    # partitioner as real input. Replicating the entire global
+                    # token budget on every rank overestimates activation and EP
+                    # gather buffers by the PCP world size.
+                    input_batch.has_prefill = True
+                    input_batch.is_prefilling_np = np.ones(
+                        dummy_num_reqs, dtype=np.bool_
+                    )
+                    input_batch.prefill_len_np = input_batch.num_scheduled_tokens.copy()
+                    input_batch = self.pcp_manager.partition_batch(
+                        input_batch, batch_desc
+                    )
+                else:
+                    input_batch = (
+                        self.pcp_manager.prepare_inputs_for_capture_or_profile(
+                            input_batch
+                        )
+                    )
             if skip_attn_for_dummy_run:
                 assert batch_desc.cg_mode != CUDAGraphMode.FULL, (
                     "Attention metadata must be prepared for dummy runs when using "
