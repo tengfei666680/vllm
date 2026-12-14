@@ -54,3 +54,60 @@ def test_plain_substring_entries_still_work():
     cfg_dict = {"modules_to_not_convert": ["lm_head", "vision"]}
     assert cfg.is_layer_skipped(cfg_dict, "model.vision.encoder.fc") is True
     assert cfg.is_layer_skipped(cfg_dict, "model.layers.0.mlp.up_proj") is False
+
+
+@pytest.mark.parametrize("bits", [4, 8])
+def test_ct_regex_preserves_serialized_weight_width(bits, dist_init):
+    import torch
+
+    from vllm.config import VllmConfig, set_current_vllm_config
+    from vllm.model_executor.layers.linear import ReplicatedLinear
+
+    config = HummingConfig(
+        {
+            "quant_method": "compressed-tensors",
+            "format": "pack-quantized" if bits == 4 else "int-quantized",
+            "ignore": ["lm_head"],
+            "config_groups": {
+                "selected": {
+                    "targets": [r"re:model\.layers\.\d+\.mlp\.(gate_proj|up_proj)$"],
+                    "weights": {
+                        "num_bits": bits,
+                        "type": "int",
+                        "strategy": "channel",
+                        "symmetric": True,
+                        "dynamic": False,
+                    },
+                    "input_activations": {
+                        "num_bits": 8,
+                        "type": "int",
+                        "strategy": "token",
+                        "symmetric": True,
+                        "dynamic": True,
+                        "group_size": None,
+                    },
+                }
+            },
+        }
+    )
+    config.packed_modules_mapping = {"gate_up_proj": ["gate_proj", "up_proj"]}
+    with set_current_vllm_config(VllmConfig()):
+        layer = ReplicatedLinear(
+            128,
+            128,
+            bias=False,
+            params_dtype=torch.bfloat16,
+            disable_tp=True,
+        )
+        method = config.get_quant_method(layer, "model.layers.0.mlp.gate_up_proj")
+    assert method.weight_schema.num_bits == bits
+    tensors = method.weight_schema.get_tensors_attrs(128, 128, torch.bfloat16)
+    weight = tensors[method.weight_schema.weight_key]
+    assert (
+        torch.empty(weight["shape"], dtype=weight["dtype"]).nbytes
+        == 128 * 128 * bits // 8
+    )
+    assert (
+        method.input_schema.to_humming_schema(torch.bfloat16).input_scale_group_size
+        == 0
+    )

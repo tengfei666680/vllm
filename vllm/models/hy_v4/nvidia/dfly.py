@@ -24,6 +24,7 @@ from vllm.model_executor.layers.quantization.compressed_tensors.compressed_tenso
     CompressedTensorsConfig,
 )
 from vllm.model_executor.layers.quantization.fp8 import Fp8Config
+from vllm.model_executor.layers.quantization.humming import HummingConfig
 from vllm.model_executor.layers.vocab_parallel_embedding import (
     ParallelLMHead,
     VocabParallelEmbedding,
@@ -42,6 +43,16 @@ from ..common.mrope import set_token_rope
 from ..dfly_config import HYV4DFlySpeculatorConfig
 from .model import HYV4DecoderLayer
 from .moe import HYV4FeedForward
+
+
+class HYV4DFlyHummingConfig(HummingConfig):
+    """Resolve draft quantization against serialized dfly_layers paths."""
+
+    def get_quant_method(self, layer, prefix):
+        if prefix.startswith(self.model_prefix):
+            local = prefix.removeprefix(self.model_prefix).removeprefix("layers.")
+            prefix = f"model.dfly_layers.{local}"
+        return super().get_quant_method(layer, prefix)
 
 
 class HYV4DFlyQuantizationConfig(CompressedTensorsConfig):
@@ -213,6 +224,11 @@ class HYV4DFlyModel(nn.Module):
         quant_config = vllm_config.quant_config
         if isinstance(quant_config, CompressedTensorsConfig):
             quant_config = HYV4DFlyQuantizationConfig.for_model(quant_config, prefix)
+        elif isinstance(quant_config, HummingConfig):
+            source = quant_config
+            quant_config = HYV4DFlyHummingConfig(deepcopy(source.full_config))
+            quant_config.model_prefix = f"{prefix}."
+            quant_config.packed_modules_mapping = source.packed_modules_mapping.copy()
         elif isinstance(quant_config, Fp8Config):
             quant_config = deepcopy(quant_config)
             quant_config.apply_vllm_mapper(
@@ -484,6 +500,15 @@ class HYV4DFlyForCausalLM(nn.Module):
                         and weight.dtype == torch.bfloat16
                     ):
                         weight = weight.float()
+                    if (
+                        isinstance(self.model.quant_config, HummingConfig)
+                        and name.endswith((".weight_scale", ".weight_scale_inv"))
+                        and weight.is_floating_point()
+                        and required[name] in (torch.bfloat16, torch.float32)
+                    ):
+                        # Humming's serialized scale buffers use param_dtype;
+                        # mirror its weight loader's normal floating-point copy.
+                        weight = weight.to(required[name])
                     if weight.dtype != required[name]:
                         raise ValueError(
                             f"DFly weight {name} requires {required[name]}, "
