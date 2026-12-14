@@ -188,6 +188,14 @@ class CompressedTensorsMoEMethod(FusedMoEMethodBase):
                 weight_quant, input_quant, layer.moe_config
             )
         elif quant_config._is_dynamic_token_w4a8_int(weight_quant, input_quant):
+            if current_platform.is_cuda():
+                from .compressed_tensors_moe_w4a8_int8_cuda import (
+                    CompressedTensorsW4A8Int8CudaMoEMethod,
+                )
+
+                return CompressedTensorsW4A8Int8CudaMoEMethod(
+                    weight_quant, input_quant, layer.moe_config
+                )
             from .compressed_tensors_moe_w4a8_int8 import (
                 CompressedTensorsW4A8Int8MoEMethod,
             )

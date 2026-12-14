@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 """DFly accepts any compressed-tensors target scheme, while draft layers stay
-BF16 or blockwise FP8, the formats their weight loader reads."""
+BF16, blockwise FP8, or dynamic per-token INT8 on CUDA."""
 
 import importlib
 import json
@@ -58,6 +58,23 @@ FP8_BLOCK = {
 INT_ARGS = {"type": "int", "strategy": "group", "group_size": 32, "symmetric": True}
 INT4 = {"format": "pack-quantized", "weights": {**INT_ARGS, "num_bits": 4}}
 INT8 = {"format": "pack-quantized", "weights": {**INT_ARGS, "num_bits": 8}}
+INT8_DYNAMIC = {
+    "format": "int-quantized",
+    "weights": {
+        "type": "int",
+        "num_bits": 8,
+        "strategy": "channel",
+        "symmetric": True,
+        "dynamic": False,
+    },
+    "input_activations": {
+        "type": "int",
+        "num_bits": 8,
+        "strategy": "token",
+        "symmetric": True,
+        "dynamic": True,
+    },
+}
 
 
 def _quantization_config(scheme, target, **kwargs):
@@ -113,8 +130,13 @@ def test_target_kv_cache_scheme_is_rejected(tmp_path):
 
 @pytest.mark.parametrize(
     "scheme,supported",
-    [(FP8_BLOCK, True), (NVFP4, False), (INT8, False)],
-    ids=["fp8-block", "nvfp4", "int8"],
+    [
+        (FP8_BLOCK, True),
+        (NVFP4, False),
+        (INT8, False),
+        (INT8_DYNAMIC, current_platform.is_cuda()),
+    ],
+    ids=["fp8-block", "nvfp4", "int8", "dynamic-int8"],
 )
 def test_draft_scheme_is_restricted(scheme, supported):
     from vllm.model_executor.layers.quantization.compressed_tensors import (

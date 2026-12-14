@@ -198,6 +198,7 @@ class HYV4DFlySpeculatorConfig(DFlySpeculatorConfig):
     # Resolved per platform by the `vllm.models.hy_v4` entry point.
     speculator_class = "vllm.models.hy_v4.HYV4DFlySpeculator"
     target_model_type = "hy_v4"
+    supports_pcp = True
 
     @classmethod
     def derive_draft_hf_config(cls, hf_config, *, target_config):
@@ -215,7 +216,6 @@ class HYV4DFlySpeculatorConfig(DFlySpeculatorConfig):
     def verify_target_parallel_config(cls, spec: "SpeculativeConfig") -> None:
         for field in (
             "pipeline_parallel_size",
-            "prefill_context_parallel_size",
             "decode_context_parallel_size",
         ):
             if getattr(spec.target_parallel_config, field) != 1:

@@ -73,12 +73,20 @@ class HYV4DFlyQuantizationConfig(CompressedTensorsConfig):
             if not (
                 isinstance(weights, QuantizationArgs)
                 and isinstance(activations, QuantizationArgs)
-                and self._is_fp8_w8a8(weights, activations)
-                and weights.num_bits == activations.num_bits == 8
-                and weights.block_structure == [128, 128]
-                and activations.dynamic
+                and (
+                    (
+                        self._is_fp8_w8a8(weights, activations)
+                        and weights.num_bits == activations.num_bits == 8
+                        and weights.block_structure == [128, 128]
+                        and activations.dynamic
+                    )
+                    or self._is_dynamic_token_w8a8(weights, activations)
+                )
             ):
-                raise ValueError("HYV4 DFly draft layers require BF16 or blockwise FP8")
+                raise ValueError(
+                    "HYV4 DFly draft layers require BF16 or blockwise FP8 "
+                    "or dynamic per-token INT8"
+                )
         return scheme
 
 
@@ -401,7 +409,7 @@ class HYV4DFlyForCausalLM(nn.Module):
                 continue
             dtype = (
                 param.dtype
-                if param.dtype == torch.float8_e4m3fn
+                if param.dtype in (torch.float8_e4m3fn, torch.int8)
                 or name.endswith((".weight_scale", ".weight_scale_inv"))
                 else torch.bfloat16
             )

@@ -141,6 +141,9 @@ class HYV4DFlySpeculator(DraftModelSpeculator):
         config = super().attn_vllm_config
         config.model_config = copy(self.draft_model_config)
         config.parallel_config = copy(vllm_config.parallel_config)
+        # DCP=1 keeps a full target KV replica on each PCP rank. Draft the
+        # restored global batch on every rank, then sync its proposals.
+        config.parallel_config.prefill_context_parallel_size = 1
         config.parallel_config.enable_expert_parallel = False
         config.parallel_config.is_moe_model = False
         config.attention_config = copy(config.attention_config)
@@ -580,7 +583,30 @@ class HYV4DFlySpeculator(DraftModelSpeculator):
                 seeds=seeds,
             )
             num_reqs = batch
-        self._prepare_query(inputs, num_reqs, padded_batch, write_slots=with_attn)
+        local_snapshots = None
+        if not dummy_run and self.pcp_manager is not None:
+            # The runner passes global request rows but rank-local target hidden
+            # states. Sparse index snapshots use those same local token rows.
+            local_batch = self.pcp_manager._local_batch
+            assert local_batch is not None
+            local_count = local_batch.num_tokens_after_padding
+            inputs = inputs._replace(
+                last_hidden_states=self.pcp_manager.restore_hidden_states(
+                    last_hidden_states
+                )
+            )
+            local_snapshots = self.reuse.snapshots
+            self.reuse.snapshots = torch.stack(
+                [
+                    self.pcp_manager.restore_hidden_states(rows[:local_count])
+                    for rows in local_snapshots
+                ]
+            )
+        try:
+            self._prepare_query(inputs, num_reqs, padded_batch, write_slots=with_attn)
+        finally:
+            if local_snapshots is not None:
+                self.reuse.snapshots = local_snapshots
 
         metadata = None
         draft_slots = None
