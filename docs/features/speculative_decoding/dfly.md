@@ -22,6 +22,13 @@ vllm serve tencent/Hy4-flash-FP8 \
 
 ## Supported configurations
 
+For HY4 compressed-tensors checkpoints containing INT4 routed experts and INT8
+draft linears, `--quantization humming --moe-backend humming` keeps packed INT4
+expert weights. Per-layer regex targets, ignored layers and fused projections
+are resolved from the checkpoint metadata. The draft inherits Humming when no
+draft quantization override is supplied. This path requires checkpoint metadata
+without transforms or a KV cache quantization scheme.
+
 - NVIDIA GPUs or AMD gfx950 GPUs (MI350X, MI355X), and the GPU Model Runner V2.
 - HY4 and HY4 Flash checkpoints with compatible DFly configuration and draft
   weights.

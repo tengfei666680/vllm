@@ -243,7 +243,18 @@ class HYV4DFlySpeculatorConfig(DFlySpeculatorConfig):
             raise ValueError(f"DFly requires a {cls.target_model_type} target model")
         if str(target.dtype) != "torch.bfloat16":
             raise ValueError("DFly requires a BF16 target dtype")
-        checkpoint_quantized = target.quantization in ("fp8", "compressed-tensors")
+        checkpoint_quantized = target.quantization in (
+            "fp8",
+            "compressed-tensors",
+            "humming",
+        )
+        if target.quantization == "humming" and (
+            target.model_arch_config.quantization_config.get("quant_method")
+            != "compressed-tensors"
+        ):
+            raise ValueError(
+                "HYV4 DFly Humming currently requires a compressed-tensors checkpoint"
+            )
         if checkpoint_quantized:
             _validate_dfly_quantization(target.model_arch_config.quantization_config)
         elif target.quantization is not None:
@@ -263,6 +274,14 @@ class HYV4DFlySpeculatorConfig(DFlySpeculatorConfig):
                     "blockwise FP8 checkpoints, or online MoE-only fp8_per_block "
                     "quantization"
                 )
+        if (
+            target.quantization == "humming"
+            and spec.quantization is None
+            and draft.quantization == "compressed-tensors"
+        ):
+            # The default draft config infers CT from checkpoint metadata.
+            # Inherit the target's execution backend without changing metadata.
+            draft.quantization = "humming"
         if checkpoint_quantized:
             if draft.quantization != target.quantization or spec.quantization not in (
                 None,
