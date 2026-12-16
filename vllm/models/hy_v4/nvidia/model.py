@@ -588,7 +588,7 @@ class HYV4Model(nn.Module):
     def load_weights(self, weights: Iterable[tuple[str, torch.Tensor]]) -> set[str]:
         skip_topk_layers = compute_skip_topk_layers(self.config)
         # Reload may replace parameters with kernel-specific tensors.
-        params_dict = dict(self.named_parameters())
+        params_dict = dict(self.named_parameters(remove_duplicate=False))
         expert_mapping = self.get_expert_mapping()
         base_layer = (
             "base_layer." if any(".base_layer." in name for name in params_dict) else ""
@@ -624,6 +624,7 @@ class HYV4Model(nn.Module):
                 ]
                 if all(successes):
                     loaded_params.add(target)
+                    loaded_params.add(target.replace("_weight_packed", "_weight"))
                 continue
 
             is_expert = False
@@ -650,6 +651,7 @@ class HYV4Model(nn.Module):
                     return_success=True,
                 ):
                     loaded_params.add(target)
+                    loaded_params.add(target.replace("_weight_packed", "_weight"))
                 # Continue through all physical replicas of this logical expert.
             if is_expert or is_pp_missing_parameter(name, self):
                 continue

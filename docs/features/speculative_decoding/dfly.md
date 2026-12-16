@@ -22,6 +22,13 @@ vllm serve tencent/Hy4-flash-FP8 \
 
 ## Supported configurations
 
+For HY4 compressed-tensors checkpoints containing INT4 routed experts and INT8
+draft linears, `--quantization humming --moe-backend humming` keeps packed INT4
+expert weights. Per-layer regex targets, ignored layers and fused projections
+are resolved from the checkpoint metadata. The draft inherits Humming when no
+draft quantization override is supplied. This path requires checkpoint metadata
+without transforms or a KV cache quantization scheme.
+
 - NVIDIA GPUs or AMD gfx950 GPUs (MI350X, MI355X), and the GPU Model Runner V2.
 - HY4 and HY4 Flash checkpoints with compatible DFly configuration and draft
   weights.
@@ -32,12 +39,17 @@ vllm serve tencent/Hy4-flash-FP8 \
   W8A8 FP8 (128×128 weight blocks, dynamic group-128 activations) and weight-only
   MXFP4 (group-32). The shared embedding and LM head must be BF16.
 - Draft layers in BF16 or W8A8 FP8 with 128×128 weight blocks and dynamic
-  activations, independent of the target's scheme.
+  activations, independent of the target's scheme. NVIDIA HY4 also accepts
+  symmetric per-channel or per-tensor INT8 weights with dynamic per-token
+  INT8 activations.
 - Matching target and draft KV cache dtype: BF16 (`auto` or `bfloat16`)
   or `fp8_ds_mla`. Omit the draft KV override to inherit the target dtype.
   Both are supported on ROCm (gfx950).
 - Matching target and draft tensor parallelism. Prefill and decode context
-  parallel sizes must be one. HY4 requires a pipeline parallel size of one;
+  parallel sizes must be one for HY4 Flash. HY4 supports prefill context
+  parallelism with decode context parallelism and pipeline parallelism set
+  to one. Its draft runs a replicated global batch on each PCP rank.
+  HY4 requires a pipeline parallel size of one;
   HY4 Flash supports pipeline parallelism when every target index and KV layer
   the draft reads sits on the last pipeline stage (true for an even two-stage
   split of the published checkpoints). HY4 Flash supports data parallelism,

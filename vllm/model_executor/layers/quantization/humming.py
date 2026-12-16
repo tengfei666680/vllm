@@ -323,7 +323,72 @@ class HummingConfig(QuantizationConfig):
         elif isinstance(layer, LinearBase):
             layer_type = "linear"
 
-        quant_config = self.get_quant_config_for_layer(prefix, layer_type)
+        if (
+            self.full_config.get("quant_method") == "compressed-tensors"
+            and layer_type in ("linear", "moe")
+            and not self.full_config.get("transform_config")
+        ):
+            # Reuse CT's regex, ignored-layer and fused-projection matching.
+            # Keep the serialized INT4 schema: do not expand it to INT8.
+            from copy import deepcopy
+
+            from .compressed_tensors.compressed_tensors import (
+                CompressedTensorsConfig,
+            )
+
+            resolver = getattr(self, "_ct_resolver", None)
+            if resolver is None:
+                if self.full_config.get("kv_cache_scheme"):
+                    raise ValueError(
+                        "Humming CT path does not support checkpoint KV quantization"
+                    )
+                resolver = CompressedTensorsConfig.from_config(
+                    deepcopy(self.full_config)
+                )
+                if hasattr(self, "hf_to_vllm_mapper"):
+                    resolver.apply_vllm_mapper(self.hf_to_vllm_mapper)
+                self._ct_resolver = resolver
+            resolver.packed_modules_mapping = self.packed_modules_mapping
+            names = [prefix]
+            if layer_type == "moe":
+                resolver._add_fused_moe_to_target_scheme_map()
+                names = [
+                    f"{prefix}.0.{name}"
+                    for name in (
+                        layer.ckpt_gate_proj_name,
+                        layer.ckpt_up_proj_name,
+                        layer.ckpt_down_proj_name,
+                    )
+                ]
+            schemes = [resolver.get_scheme_dict(layer, name) for name in names]
+            scheme = schemes[0]
+            if any(other != scheme for other in schemes[1:]):
+                raise ValueError(
+                    f"Humming requires matching MoE projection schemes: {prefix}"
+                )
+            quant_config = None
+            if scheme is not None:
+
+                def serial(value):
+                    return value.model_dump() if hasattr(value, "model_dump") else value
+
+                group = {key: serial(value) for key, value in scheme.items()}
+                # CT uses null for per-token activation groups; Humming
+                # represents the same non-grouped quantization with zero.
+                activation = group.get("input_activations")
+                if activation is not None and activation.get("group_size") is None:
+                    activation["group_size"] = 0
+                group["targets"] = ["Linear"]
+                per_layer = HummingConfig(
+                    {
+                        "quant_method": "compressed-tensors",
+                        "format": group["format"],
+                        "config_groups": {"selected": group},
+                    }
+                )
+                quant_config = per_layer.get_quant_config_for_layer(prefix, layer_type)
+        else:
+            quant_config = self.get_quant_config_for_layer(prefix, layer_type)
         if quant_config is None:
             if isinstance(layer, RoutedExperts):
                 return UnquantizedFusedMoEMethod(layer.moe_config)

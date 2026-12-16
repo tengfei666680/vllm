@@ -34,6 +34,22 @@ This configuration requires PP=DP=DCP=1 and does not support microbatching,
 speculative decoding, KV transfer, prefix caching, MegaMoE, or the ROCm
 monokernel. TP and PCP multiply, so TP=2 with PCP=2 requires four GPUs.
 
+## Large prefill batches with PCP
+
+With GPU Model Runner V2, eager startup profiling partitions the global prefill
+token budget across PCP ranks, matching normal prefill execution. Sampling and
+drafting consume the restored global batch. CUDA graph capture continues to use
+its persistent capture buffers.
+
+Sparse MLA keeps persistent physical index buffers sized for decode requests;
+larger prefills allocate a temporary conversion buffer. The logical index buffer
+still supports the full scheduled token budget.
+
+For the validated HY4 Humming PCP8/EP8 deployment with
+`--max-num-batched-tokens 65536`, disable the optional FlashInfer autotuning pass
+with `--kernel-config '{"enable_flashinfer_autotune":false}'`. This profiling
+change does not fix the separate autotuning dummy-prefill path.
+
 ## Decode Context Parallel
 
 Due to the auto-regressive nature of decoding, every decoding step needs to compute a small amount of query tokens w.r.t. a large number of key/value tokens stored in the paged KV cache. The core of decode context parallel is how to shard the KV cache across GPUs.
