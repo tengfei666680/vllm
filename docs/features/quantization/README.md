@@ -50,6 +50,25 @@ Other transforms, older GPUs, and an explicit `--linear-backend` other than `aut
 
     Use `{"dtype":"float8e4m3"}` for FP8 activations. Checkpoints that declare 8-bit activations, such as compressed-tensors W4A8, select a kernel that supports them automatically.
 
+## Humming with DeepEP Low-Latency
+
+For Hy4 INT4 W4A8 with `--moe-backend humming` and
+`--all2all-backend deepep_low_latency`, set this before starting the server:
+
+```bash
+export VLLM_HUMMING_MOE_GEMM_TYPE=grouped_masked
+```
+
+DeepEP low-latency dispatch uses the `BatchedExperts` activation layout, which
+matches Humming's `BatchedHummingGroupedExperts` (`grouped_masked`) kernel.
+The current Humming default for expert parallelism is `grouped_contiguous`,
+which does not match this layout. Without the override, expert selection can
+return no supported kernel and fail at `assert self.experts_cls is not None`.
+
+This setting selects the matching expert kernel. The DeepEP low-latency
+deferred-input-quantization support is also required: it dispatches unquantized
+BF16 activations and lets Humming quantize them inside the expert kernel.
+
 ## Activation Quantization Fallbacks
 
 A quantized checkpoint (or `--quantization` / `--quantization-config`) requests both a weight and an activation scheme, for example FP8 W8A8 or NVFP4 W4A4. When the kernels that run the requested activation quantization are unavailable for the device or deployment, vLLM by default falls back to a weight-only kernel (Marlin, Humming, the CPU W8A16 kernels) that keeps the quantized weights but runs activations in 16-bit, so W8A8 runs as W8A16 and W4A4 as W4A16. This costs no accuracy, but it is not the scheme the checkpoint was calibrated and benchmarked with, and it is logged once as a warning:
